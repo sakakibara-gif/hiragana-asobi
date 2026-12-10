@@ -1,6 +1,6 @@
 // オフラインでも遊べるようにするサービスワーカー
 // index.html などを更新したら VERSION の数字を上げてください
-const VERSION = 'hiragana-v2';
+const VERSION = 'hiragana-v3';
 const FONT_CACHE = 'hiragana-fonts';
 const SHELL = [
   './',
