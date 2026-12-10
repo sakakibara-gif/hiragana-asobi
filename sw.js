@@ -1,10 +1,12 @@
 // オフラインでも遊べるようにするサービスワーカー
 // index.html などを更新したら VERSION の数字を上げてください
-const VERSION = 'hiragana-v1';
+const VERSION = 'hiragana-v2';
 const FONT_CACHE = 'hiragana-fonts';
 const SHELL = [
   './',
   './index.html',
+  './illust.js',
+  './voice.js',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
@@ -12,7 +14,16 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(VERSION).then(async (c) => {
+      await c.addAll(SHELL);
+      // 音声ファイルもまとめて保存（オフラインで声が出るように）。失敗しても本体は動く
+      try {
+        const list = await (await fetch('./audio/files.json')).json();
+        for (let i = 0; i < list.length; i += 20) await c.addAll(list.slice(i, i + 20).map((f) => './audio/' + f));
+      } catch (_) {}
+    }).then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
