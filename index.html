@@ -778,8 +778,12 @@ const Drag = {
 
 /* ===== なぞってかこう ===== */
 const MS = 4; // 判定用マスクの縮小率
+// なぞり判定の基準（brush/margin は文字サイズに対する太さ）
+const TRACE = { brush: 0.10, reach: 0.17, margin: 0.10, grid: 4, cov: 0.98, cell: 0.85, out: 0.2 };
 const guideC = $('#guideC'), drawC = $('#drawC'), gctx = guideC.getContext('2d'), dctx = drawC.getContext('2d');
 const inkC = document.createElement('canvas'), ictx = inkC.getContext('2d', { willReadFrequently: true });
+// 少しの手ぶれは許すための「届いた範囲」（なぞった線を太めにしたもの）
+const reachC = document.createElement('canvas'), rctx = reachC.getContext('2d', { willReadFrequently: true });
 function glyphPos(ctx, ch, s){
   const fs = s * 0.78;
   ctx.font = `600 ${fs}px ${KANA_FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -792,7 +796,7 @@ function makeMask(ch, s, dilate){
   const x = c.getContext('2d', { willReadFrequently: true }); x.scale(1/MS, 1/MS);
   const p = glyphPos(x, ch, s);
   x.fillStyle = '#000'; x.fillText(ch, p.x, p.y);
-  if (dilate){ x.strokeStyle = '#000'; x.lineWidth = p.fs * 0.14; x.lineJoin = 'round'; x.strokeText(ch, p.x, p.y); }
+  if (dilate){ x.strokeStyle = '#000'; x.lineWidth = p.fs * TRACE.margin; x.lineJoin = 'round'; x.strokeText(ch, p.x, p.y); }
   return x.getImageData(0, 0, c.width, c.height).data;
 }
 const Trace = {
@@ -827,7 +831,8 @@ const Trace = {
     gctx.setTransform(r,0,0,r,0,0); dctx.setTransform(r,0,0,r,0,0);
     this.mask = makeMask(this.k, s, false);
     this.dil = makeMask(this.k, s, true);
-    inkC.width = inkC.height = Math.ceil(s/MS); ictx.setTransform(1/MS,0,0,1/MS,0,0);
+    inkC.width = inkC.height = reachC.width = reachC.height = Math.ceil(s/MS); ictx.setTransform(1/MS,0,0,1/MS,0,0); rctx.setTransform(1/MS,0,0,1/MS,0,0);
+    this.buildCells();
     this.drawGuide(this.done);
     if (!this.done) this.clear(true);
   },
@@ -842,7 +847,7 @@ const Trace = {
     g.fillText(this.k, p.x, p.y);
   },
   clear(silent){
-    dctx.clearRect(0,0,this.size,this.size); ictx.clearRect(0,0,this.size,this.size);
+    dctx.clearRect(0,0,this.size,this.size); ictx.clearRect(0,0,this.size,this.size); rctx.clearRect(0,0,this.size,this.size);
     drawC.style.opacity = 1;
     if (this.done){ this.done = false; this.drawGuide(false); $('#traceNext').classList.remove('pulse'); }
     if (!silent) sfx.pop();
@@ -852,8 +857,10 @@ const Trace = {
     const fs = this.size * 0.78;
     dctx.strokeStyle = this.color; dctx.lineWidth = fs * 0.075; dctx.lineCap = dctx.lineJoin = 'round';
     dctx.beginPath(); dctx.moveTo(a.x, a.y); dctx.lineTo(b.x, b.y); dctx.stroke();
-    ictx.strokeStyle = '#000'; ictx.lineWidth = fs * 0.13; ictx.lineCap = ictx.lineJoin = 'round';
+    ictx.strokeStyle = '#000'; ictx.lineWidth = fs * TRACE.brush; ictx.lineCap = ictx.lineJoin = 'round';
     ictx.beginPath(); ictx.moveTo(a.x, a.y); ictx.lineTo(b.x, b.y); ictx.stroke();
+    rctx.strokeStyle = '#000'; rctx.lineWidth = fs * TRACE.reach; rctx.lineCap = rctx.lineJoin = 'round';
+    rctx.beginPath(); rctx.moveTo(a.x, a.y); rctx.lineTo(b.x, b.y); rctx.stroke();
   },
   bind(){
     drawC.addEventListener('pointerdown', e => {
@@ -871,17 +878,35 @@ const Trace = {
     const end = e => { if (this.drawing !== e.pointerId) return; this.drawing = null; this.evaluate(); };
     drawC.addEventListener('pointerup', end); drawC.addEventListener('pointercancel', end);
   },
+  // 文字をマス（TRACE.grid × TRACE.grid）に分けて、どのマスも（文字がある所は）なぞれているかを見る
+  buildCells(){
+    const W = inkC.width, L = this.mask;
+    let x0 = W, y0 = W, x1 = 0, y1 = 0;
+    for (let p = 0; p < W*W; p++) if (L[p*4+3] > 110){ const x = p % W, y = (p / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const N = TRACE.grid;
+    this.cellOf = new Int8Array(W*W).fill(-1); this.cellTot = new Array(N*N).fill(0);
+    const cw = (x1 - x0 + 1) / N, ch = (y1 - y0 + 1) / N;
+    for (let p = 0; p < W*W; p++) if (L[p*4+3] > 110){
+      const c = Math.min(N-1, ((p % W - x0) / cw) | 0) + N * Math.min(N-1, (((p / W) | 0) - y0) / ch | 0);
+      this.cellOf[p] = c; this.cellTot[c]++;
+    }
+  },
   evaluate(){
-    const I = ictx.getImageData(0, 0, inkC.width, inkC.height).data, L = this.mask, D = this.dil;
+    const I = ictx.getImageData(0, 0, inkC.width, inkC.height).data, R = rctx.getImageData(0, 0, reachC.width, reachC.height).data;
+    const D = this.dil, cellOf = this.cellOf, cc = new Array(this.cellTot.length).fill(0);
     let lt = 0, lc = 0, it = 0, io = 0;
-    for (let i = 3; i < I.length; i += 4){
-      const ink = I[i] > 40;
-      if (L[i] > 110){ lt++; if (ink) lc++; }
+    for (let p = 0, i = 3; i < I.length; p++, i += 4){
+      const ink = I[i] > 40, c = cellOf[p];
+      if (c >= 0){ lt++; if (R[i] > 40){ lc++; cc[c]++; } }
       if (ink){ it++; if (D[i] < 40) io++; }
     }
+    let minCell = 1;
+    this.cellTot.forEach((t, k) => { if (t >= lt * 0.025) minCell = Math.min(minCell, cc[k] / t); });
     const cov = lt ? lc/lt : 0, out = it ? io/it : 1;
-    if (cov >= 0.58 && out < 0.5) this.win();
-    else if (out >= 0.55 && it > lt && !this.hinted){ this.hinted = true; say([M_HINT]); }
+    window.__traceEval = { cov: +cov.toFixed(2), minCell: +minCell.toFixed(2), out: +out.toFixed(2) };
+    // 文字のほぼ全体（98%）＋どのマスも85%以上なぞれていて、はみ出しが2割未満ならOK
+    if (cov >= TRACE.cov && minCell >= TRACE.cell && out < TRACE.out) this.win();
+    else if (out >= 0.4 && it > lt * 0.6 && !this.hinted){ this.hinted = true; say([M_HINT]); }
   },
   win(){
     this.done = true;
