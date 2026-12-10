@@ -603,10 +603,13 @@ function closeSticker(){
 
 /* ===== 画面 ===== */
 let current = 'home';
+let needReload = false; // 新しい版が届いたら、ホームに戻ったときに読み直す
+const APP_VERSION = 5;
 const guard = (id, fn) => (...a) => { if (current === id) fn(...a); };
 function showOv(s){ $(s).classList.add('show'); }
 function hideOv(s){ $(s).classList.remove('show'); }
 function go(id, arg){
+  if (id === 'home' && needReload){ location.reload(); return; }
   stopSpeech();
   hideOv('#cardOv'); hideOv('#stickerOv'); stickerThen = null;
   current = id;
@@ -779,7 +782,7 @@ const Drag = {
 /* ===== なぞってかこう ===== */
 const MS = 4; // 判定用マスクの縮小率
 // なぞり判定の基準（brush/margin は文字サイズに対する太さ）
-const TRACE = { brush: 0.10, reach: 0.17, margin: 0.10, grid: 4, cov: 0.98, cell: 0.85, out: 0.2 };
+const TRACE = { brush: 0.10, reach: 0.17, margin: 0.10, grid: 4, cov: 0.98, cell: 0.9, out: 0.2 };
 const guideC = $('#guideC'), drawC = $('#drawC'), gctx = guideC.getContext('2d'), dctx = drawC.getContext('2d');
 const inkC = document.createElement('canvas'), ictx = inkC.getContext('2d', { willReadFrequently: true });
 // 少しの手ぶれは許すための「届いた範囲」（なぞった線を太めにしたもの）
@@ -904,7 +907,7 @@ const Trace = {
     this.cellTot.forEach((t, k) => { if (t >= lt * 0.025) minCell = Math.min(minCell, cc[k] / t); });
     const cov = lt ? lc/lt : 0, out = it ? io/it : 1;
     window.__traceEval = { cov: +cov.toFixed(2), minCell: +minCell.toFixed(2), out: +out.toFixed(2) };
-    // 文字のほぼ全体（98%）＋どのマスも85%以上なぞれていて、はみ出しが2割未満ならOK
+    // 文字のほぼ全体（98%）＋どのマスも90%以上なぞれていて、はみ出しが2割未満ならOK
     if (cov >= TRACE.cov && minCell >= TRACE.cell && out < TRACE.out) this.win();
     else if (out >= 0.4 && it > lt * 0.6 && !this.hinted){ this.hinted = true; say([M_HINT]); }
   },
@@ -955,7 +958,7 @@ function openSettings(){
   $('#setChoices').innerHTML = [2,3,4].map(n => `<label><input type="radio" name="ch" value="${n}" ${settings.choices === n ? 'checked' : ''}>${n}こ</label>`).join('');
   $('#setMode').innerHTML = `<label><input type="radio" name="mode" value="vv" ${settings.mode === 'vv' ? 'checked' : ''}>${VV_NAME}（おすすめ）</label>` +
     `<label><input type="radio" name="mode" value="tts" ${settings.mode === 'tts' ? 'checked' : ''}>iPadの読み上げ</label>`;
-  $('#vvCredit').textContent = `音声: VOICEVOX:${VV_NAME}　イラスト: オリジナル`;
+  $('#vvCredit').textContent = `音声: VOICEVOX:${VV_NAME}　イラスト: オリジナル　（バージョン ${APP_VERSION}）`;
   $('#setRate').value = settings.rate;
   loadVoices(); syncTtsOpts();
   const learned = ALL.filter(k => (stats[k] || {}).ok >= 3);
@@ -1044,7 +1047,15 @@ document.addEventListener('dblclick', e => e.preventDefault(), { passive: false 
 document.addEventListener('contextmenu', e => { if (!e.target.closest('.settings')) e.preventDefault(); });
 
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  // ホーム画面のアプリは閉じても裏で残っていて読み直されないので、開くたびに更新を確認する
+  const hadController = !!navigator.serviceWorker.controller;
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {}));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // 初めてのインストールでは読み直さない
+    if (current === 'home') location.reload(); else needReload = true;
+  });
 }
 })();
 </script>

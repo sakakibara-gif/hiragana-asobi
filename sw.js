@@ -1,6 +1,6 @@
 // オフラインでも遊べるようにするサービスワーカー
 // index.html などを更新したら VERSION の数字を上げてください
-const VERSION = 'hiragana-v4';
+const VERSION = 'hiragana-v5';
 const FONT_CACHE = 'hiragana-fonts';
 const SHELL = [
   './',
@@ -16,11 +16,12 @@ const SHELL = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(VERSION).then(async (c) => {
-      await c.addAll(SHELL);
+      // HTTPキャッシュに残った古いファイルをつかまないよう、必ずサーバーから取り直す
+      await c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })));
       // 音声ファイルもまとめて保存（オフラインで声が出るように）。失敗しても本体は動く
       try {
-        const list = await (await fetch('./audio/files.json')).json();
-        for (let i = 0; i < list.length; i += 20) await c.addAll(list.slice(i, i + 20).map((f) => './audio/' + f));
+        const list = await (await fetch('./audio/files.json', { cache: 'reload' })).json();
+        for (let i = 0; i < list.length; i += 20) await c.addAll(list.slice(i, i + 20).map((f) => new Request('./audio/' + f, { cache: 'reload' })));
       } catch (_) {}
     }).then(() => self.skipWaiting())
   );
@@ -56,7 +57,7 @@ self.addEventListener('fetch', (e) => {
   // ページ本体: ネット優先（更新を反映）→ オフラインならキャッシュ
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => { const cp = res.clone(); caches.open(VERSION).then((c) => c.put('./index.html', cp)); return res; })
         .catch(() => caches.match('./index.html'))
     );
