@@ -604,7 +604,7 @@ function closeSticker(){
 /* ===== 画面 ===== */
 let current = 'home';
 let needReload = false; // 新しい版が届いたら、ホームに戻ったときに読み直す
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const guard = (id, fn) => (...a) => { if (current === id) fn(...a); };
 function showOv(s){ $(s).classList.add('show'); }
 function hideOv(s){ $(s).classList.remove('show'); }
@@ -805,7 +805,8 @@ function makeMask(ch, s, dilate){
 const Trace = {
   list: [], idx: 0, color: COLORS[0], done: false, size: 0, drawing: null,
   start(ch){
-    this.list = enabledKana();
+    // ホームから始めたときは毎回ちがう順番（ひょうの文字から来たときはその文字から）
+    this.list = ch ? enabledKana() : shuffle(enabledKana());
     if (ch && !this.list.includes(ch)) this.list = ALL.slice();
     this.idx = ch ? this.list.indexOf(ch) : 0;
     this.intro = true;
